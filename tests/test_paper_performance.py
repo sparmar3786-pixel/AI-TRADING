@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 from backend.app.main import _paper_performance_summary, _signal_outcome_report, _signal_outcomes_memory, _update_signal_outcomes
@@ -55,16 +56,23 @@ class PaperPerformanceSummaryTests(unittest.TestCase):
                         "source_timestamp": "2026-10-15T08:00:00+00:00",
                     }],
                 }}
-                first = _update_signal_outcomes({"NIFTY": signal}, market)
-                self.assertEqual(first["metrics"]["open_count"], 1)
-                market["NIFTY"]["option_chain"][0]["ltp"] = 121.0
-                second = _update_signal_outcomes({}, market)
-                self.assertEqual(second["metrics"]["closed_count"], 1)
-                self.assertEqual(second["metrics"]["target_hits"], 1)
-                self.assertEqual(second["metrics"]["stop_loss_hits"], 0)
-                self.assertEqual(second["metrics"]["gross_points_total"], 20.0)
-                self.assertIsNone(second["metrics"]["net_pnl_inr"])
-                self.assertEqual(second["accuracy_status"], "OBSERVED_QUOTE_OUTCOMES")
+                # Freeze the application clock to the historical fixture date. The
+                # production expiry guard must still use real time; this test verifies
+                # quote-driven target closure before that contract's expiry.
+                with patch(
+                    "backend.app.main._utc_now",
+                    return_value=datetime(2026, 10, 15, 8, 0, tzinfo=timezone.utc),
+                ):
+                    first = _update_signal_outcomes({"NIFTY": signal}, market)
+                    self.assertEqual(first["metrics"]["open_count"], 1)
+                    market["NIFTY"]["option_chain"][0]["ltp"] = 121.0
+                    second = _update_signal_outcomes({}, market)
+                    self.assertEqual(second["metrics"]["closed_count"], 1)
+                    self.assertEqual(second["metrics"]["target_hits"], 1)
+                    self.assertEqual(second["metrics"]["stop_loss_hits"], 0)
+                    self.assertEqual(second["metrics"]["gross_points_total"], 20.0)
+                    self.assertIsNone(second["metrics"]["net_pnl_inr"])
+                    self.assertEqual(second["accuracy_status"], "OBSERVED_QUOTE_OUTCOMES")
                 _signal_outcomes_memory.clear()
 
     def test_signal_win_rate_requires_explicit_fee_adjusted_pnl(self):
